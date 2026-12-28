@@ -433,9 +433,9 @@ function spawn(lane,z){const d=diff(),r=R();let k=r<.52?'sedan':r<.66?'van':r<.9
   if(k==='bus'&&cars.some(c=>c.kind==='bus'))k='sedan'; if(-P.z<60&&k!=='sedan'&&st==='run'&&R()<.5)k='sedan';
   const v=getCar(k);v.lane=lane;v.x0=v.x=LANES[lane]+(k==='truck'||k==='bus'?rnd(-.25,.25):rnd(-.55,.55));v.z=z;v.v=laneV[lane];v.sw=(k==='sedan'||k==='van')&&R()<.12+d*.3;cars.push(v);return v}
 function clearCars(){while(cars.length)dropCar(0)}
-function prefill(from){laneV=[0,1,2,3].map(()=>rnd(.92,1.1));for(let l=0;l<4;l++){let z=from-rnd(0,40);while(z>-250+P.z){spawn(l,z);z-=rnd(48,110)}laneT[l]=rnd(.5,3)}}
+function prefill(from){laneV=[0,1,2,3].map(()=>rnd(.92,1.1));for(let l=0;l<4;l++){if(l===1&&st==='menu')continue;let z=from-rnd(0,40);while(z>-250+P.z){spawn(l,z);z-=rnd(48,110)}laneT[l]=rnd(.5,3)}}
 function reset(){Object.assign(P,{x:0,y:0,z:0,vx:0,vy:0,duck:0,gl:0,fly:0,inv:1.2,en:0,run:0});dog.rotation.set(0,0,0);dog.scale.set(1,1,1);tx=null;stats={near:0,corn:0,roof:0,under:0};clearCars();for(const c of corns)c.visible=false;cornZ=-45;bikeT=3;time=0;slow=0;shake=0;dead=0;why=''}
-function start(){audio();reset();prefill(-75);st='run';$('menu').hidden=$('over').hidden=true;$('hud').hidden=false;$('best').textContent=best?'最远 '+best+' 米':'';POP.replaceChildren();S.crow()}
+function start(){audio();reset();st='run';prefill(-75);$('menu').hidden=$('over').hidden=true;$('hud').hidden=false;$('best').textContent=best?'最远 '+best+' 米':'';POP.replaceChildren();S.crow()}
 const gain=n=>{const f=P.en>=100;P.en=clamp(P.en+n,0,100);if(!f&&P.en>=100){pop('能量满，起飞！');S.cluck()}};
 function jump(){if(st!=='run'||P.fly>0)return;if(P.y<=.02||P.co>0){P.vy=8.7;P.gl=.5;P.co=0;S.jump();splash(P.x,.05,P.z,8,2);feathers(P.x,.5,P.z,2,1)}}
 function fly(){if(st!=='run'||P.en<100||P.fly>0)return;P.fly=3.6;S.crow();feathers(P.x,P.y+.5,P.z,16,3);pop('趣多多起飞！')}
@@ -459,7 +459,7 @@ function step(dt){
     if(Math.abs(P.x)>7.2){P.x=clamp(P.x,-7.2,7.2);P.vx*=-.5}
   }
   // spawn
-  for(let l=0;l<4;l++){laneT[l]-=dt;if(laneT[l]<=0){const z=P.z-255;if(!cars.some(c=>c.lane===l&&c.z-c.p.L<z+14))spawn(l,z);const d=st==='run'?diff():.15;laneT[l]=rnd(1.9-d*.9,4.9-d*2.4)}}
+  for(let l=0;l<4;l++){if(l===1&&st==='menu')continue;laneT[l]-=dt;if(laneT[l]<=0){const z=P.z-255;if(!cars.some(c=>c.lane===l&&c.z-c.p.L<z+14))spawn(l,z);const d=st==='run'?diff():.15;laneT[l]=rnd(1.9-d*.9,4.9-d*2.4)}}
   if(st==='run'){bikeT-=dt;if(bikeT<=0){bikeT=rnd(5.5,9)-diff()*3.5;const v=getCar('bike');const b=[-3.6,0,3.6].sort((a,c)=>Math.abs(a-P.x)-Math.abs(c-P.x))[R()<.75?0:1];Object.assign(v,{lane:-1,x0:b,x:b,z:P.z-200,v:1.12});cars.push(v)}
     if(cornZ>P.z-150){cornRow(cornZ-150);cornZ-=rnd(38,70)}}
   // vehicles
@@ -562,13 +562,15 @@ $('snd').onclick=()=>{muted=!muted;sl();$('snd').blur();if(out)out.gain.value=mu
 
 /* ---------- loop, with automatic quality ---------- */
 reset();prefill(-20);
-let last=0,ema=16,tq=0,lvl=0;
+const q0=q;let last=0,lvl=0,fr=[],sum=0,before=0,from=0,fixed=false,skip=true;
+function quality(n){lvl=n;q=q0*[1,.86,.86,.74,.64,.64][n];refl=n<2?.5:.36;bloom.enabled=n<5;size()}
 function loop(t){requestAnimationFrame(loop);if(window.__hold)return;const raw=t-last;last=t;const dt=Math.min(raw/1000,.05);
-  // drop quality step by step until it holds about 50 fps; skip the first second and long pauses
-  if(raw<1000&&t>1500&&!document.hidden){ema=ema*.93+Math.min(raw,120)*.07;tq+=raw;if(tq>1100&&ema>20.5&&lvl<6){lvl++;tq=0;ema=16;
-    if(lvl===2)refl=.36;else if(lvl===4)bloom.enabled=false;else q=Math.max(.45,q*.82);size()}}
+  // Step quality down while frames are slow, but only keep a step that really helped:
+  // a browser that caps the frame rate (background pane, battery saver) must not blur the picture.
+  if(raw<250&&t>1500&&!document.hidden){fr.push(raw);sum+=raw;if(sum>1100){fr.sort((a,b)=>a-b);const med=fr[fr.length>>1];fr=[];sum=0;
+    if(skip)skip=false;else if(before&&med>before*.93){quality(from);before=0;fixed=true}else{before=0;if(!fixed&&med>20.5&&lvl<5){before=med;from=lvl;quality(lvl+1);skip=true}}}}
   if(!document.hidden){tick(dt);comp.render(dt)}}
-window.__game={P,inp,tick,cars,start,fly,jump,render:()=>comp.render(.016),perf:()=>({lvl,q,ema}),info:()=>({st,stats,en:P.en,d:-P.z,why}),setFp:v=>fp=v};
+window.__game={P,inp,tick,cars,start,fly,jump,render:()=>comp.render(.016),perf:n=>{if(n!==undefined)quality(n);return{lvl,q,fixed}},info:()=>({st,stats,en:P.en,d:-P.z,why}),setFp:v=>fp=v};
 $('load').hidden=true;$('menu').hidden=false;requestAnimationFrame(loop);
 </script>
 </body>
