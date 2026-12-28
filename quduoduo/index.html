@@ -172,11 +172,12 @@ try{await Promise.race([document.fonts.load('40px "ZCOOL QingKe HuangYou"','è¶£å
 
 /* ---------- wet road ---------- */
 const NH=8, heads=Array.from({length:NH},()=>new THREE.Vector4(0,0,0,0));
-const NOISE=`float h2(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
-float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y);}
+const noiseTex=(()=>{const d=new Uint8Array(256*256*4);for(let i=0;i<d.length;i++)d[i]=R()*256;const t=new THREE.DataTexture(d,256,256);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.magFilter=t.minFilter=THREE.LinearFilter;t.needsUpdate=true;return t})();
+const NOISE=`uniform sampler2D uN;float h2(vec2 p){p=fract(p*vec2(.1234,.4562));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+float ns(vec2 p){vec2 i=floor(p),f=p-i;f=f*f*(3.-2.*f);return texture2D(uN,(i+f+.5)/256.).r;}
 float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<4;i++){s+=a*ns(p);p=p*2.03+17.;a*=.5;}return s;}`;
 const road=new Reflector(new THREE.PlaneGeometry(15.2,460),{clipBias:.002,multisample:0,textureWidth:512,textureHeight:512,shader:{name:'Road',
-  uniforms:{color:{value:null},tDiffuse:{value:null},textureMatrix:{value:null},uT:{value:0},uFog:{value:FOG},uFD:{value:.0085},uH:{value:heads},uFl:{value:0}},
+  uniforms:{color:{value:null},tDiffuse:{value:null},textureMatrix:{value:null},uT:{value:0},uFog:{value:FOG},uFD:{value:.0085},uH:{value:heads},uFl:{value:0},uN:{value:null}},
   vertexShader:`uniform mat4 textureMatrix;varying vec4 vUv;varying vec3 vW;void main(){vUv=textureMatrix*vec4(position,1.);vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;gl_Position=projectionMatrix*viewMatrix*w;}`,
   fragmentShader:`uniform sampler2D tDiffuse;uniform float uT,uFD,uFl;uniform vec3 uFog;uniform vec4 uH[${NH}];varying vec4 vUv;varying vec3 vW;${NOISE}
   float line(float x,float c,float w){float a=fwidth(x)+.002;return 1.-smoothstep(w-a,w+a,abs(x-c));}
@@ -213,10 +214,10 @@ const road=new Reflector(new THREE.PlaneGeometry(15.2,460),{clipBias:.002,multis
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }`}});
-road.rotation.x=-Math.PI/2; scene.add(road);
+road.material.uniforms.uN.value=noiseTex;road.rotation.x=-Math.PI/2; scene.add(road);
 
 /* ---------- sky ---------- */
-const skyU={uT:{value:0},uFl:{value:0},uFog:{value:FOG}};
+const skyU={uT:{value:0},uFl:{value:0},uFog:{value:FOG},uN:{value:noiseTex}};
 const sky=new THREE.Mesh(new THREE.SphereGeometry(700,32,20),new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,fog:false,uniforms:skyU,
   vertexShader:`varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
   fragmentShader:`varying vec3 d;uniform float uT,uFl;uniform vec3 uFog;${NOISE}
@@ -229,7 +230,7 @@ const sky=new THREE.Mesh(new THREE.SphereGeometry(700,32,20),new THREE.ShaderMat
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }`}));
-sky.renderOrder=-10; scene.add(sky);
+sky.renderOrder=10; scene.add(sky);
 
 /* ---------- city segments ---------- */
 const winTex=canvasTex(512,512,(x,w,h)=>{x.fillStyle='#07060d';x.fillRect(0,0,w,h);let s=7;const r=()=>(s=(s*16807)%2147483647)/2147483647;
@@ -391,14 +392,14 @@ const rain=new THREE.LineSegments(rg,new THREE.ShaderMaterial({uniforms:rU,trans
   }`}));rain.frustumCulled=false;scene.add(rain);
 
 /* ---------- post ---------- */
-const comp=new EffectComposer(renderer,new THREE.WebGLRenderTarget(4,4,{type:THREE.HalfFloatType,samples:4}));
+const comp=new EffectComposer(renderer,new THREE.WebGLRenderTarget(4,4,{type:THREE.HalfFloatType,samples:2}));
 const bloom=new UnrealBloomPass(new THREE.Vector2(256,256),.38,.5,1.0);
 const lens=new ShaderPass({uniforms:{tDiffuse:{value:null},uK:{value:0},uD:{value:0},uT:{value:0}},vertexShader:`varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}`,
   fragmentShader:`uniform sampler2D tDiffuse;uniform float uK,uD,uT;varying vec2 v;void main(){vec2 d=v-vec2(.5,.52);float r=dot(d,d);vec3 c=vec3(0.);for(int i=0;i<6;i++){float f=float(i)/5.;c+=texture2D(tDiffuse,v-d*r*uK*f).rgb;}c/=6.;c.r=mix(c.r,texture2D(tDiffuse,v-d*r*.012).r,.7);
   c*=1.-r*.85;float g=dot(c,vec3(.3,.6,.1));c=mix(c,vec3(g)*vec3(.95,.85,1.1),uD);c+=(fract(sin(dot(v+uT,vec2(12.98,78.23)))*43758.5)-.5)*.012;gl_FragColor=vec4(c,1.);}`});
 comp.addPass(new RenderPass(scene,camera));comp.addPass(bloom);comp.addPass(lens);comp.addPass(new OutputPass());
-let q=Math.min(devicePixelRatio||1,1.5);
-function size(){const w=innerWidth,h=innerHeight;renderer.setPixelRatio(q);renderer.setSize(w,h,false);comp.setPixelRatio(q);comp.setSize(w,h);road.getRenderTarget().setSize(Math.max(200,w*q*.55|0),Math.max(200,h*q*.55|0));camera.aspect=w/h;ptU.uS.value=h*q*.75;camera.updateProjectionMatrix()}
+let q=Math.min(devicePixelRatio||1,1.5,Math.max(.8,Math.sqrt(1.4e6/(innerWidth*innerHeight)))),refl=.5;
+function size(){const w=innerWidth,h=innerHeight;renderer.setPixelRatio(q);renderer.setSize(w,h,false);comp.setPixelRatio(q);comp.setSize(w,h);bloom.setSize(w*q*.5,h*q*.5);road.getRenderTarget().setSize(Math.max(200,w*q*refl|0),Math.max(200,h*q*refl|0));camera.aspect=w/h;ptU.uS.value=h*q*.75;camera.updateProjectionMatrix()}
 addEventListener('resize',size);size();
 
 /* ---------- sound, all synthesised ---------- */
@@ -563,9 +564,11 @@ $('snd').onclick=()=>{muted=!muted;sl();$('snd').blur();if(out)out.gain.value=mu
 reset();prefill(-20);
 let last=0,ema=16,tq=0,lvl=0;
 function loop(t){requestAnimationFrame(loop);if(window.__hold)return;const raw=t-last;last=t;const dt=Math.min(raw/1000,.05);
-  if(raw<200){ema=ema*.95+raw*.05;tq+=raw;if(tq>2500&&ema>23&&lvl<4){lvl++;tq=0;ema=16;if(lvl===2)bloom.enabled=false;else q=Math.max(.6,q*.75);size()}}
+  // drop quality step by step until it holds about 50 fps; skip the first second and long pauses
+  if(raw<1000&&t>1500&&!document.hidden){ema=ema*.93+Math.min(raw,120)*.07;tq+=raw;if(tq>1100&&ema>20.5&&lvl<6){lvl++;tq=0;ema=16;
+    if(lvl===2)refl=.36;else if(lvl===4)bloom.enabled=false;else q=Math.max(.45,q*.82);size()}}
   if(!document.hidden){tick(dt);comp.render(dt)}}
-window.__game={P,inp,tick,cars,start,fly,jump,render:()=>comp.render(.016),info:()=>({st,stats,en:P.en,d:-P.z,why}),setFp:v=>fp=v};
+window.__game={P,inp,tick,cars,start,fly,jump,render:()=>comp.render(.016),perf:()=>({lvl,q,ema}),info:()=>({st,stats,en:P.en,d:-P.z,why}),setFp:v=>fp=v};
 $('load').hidden=true;$('menu').hidden=false;requestAnimationFrame(loop);
 </script>
 </body>
